@@ -6,6 +6,7 @@
   "permissions": [
     "notifications",
     "storage",
+    "alarms",
     "offscreen"
   ],
   "host_permissions": [
