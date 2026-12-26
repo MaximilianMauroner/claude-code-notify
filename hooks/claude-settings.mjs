@@ -109,14 +109,28 @@ export function removeNotifyHooks(settings, installDir) {
   return { settings: next, modified };
 }
 
+// Only a missing or empty file counts as no settings. Anything else that is not
+// a JSON object is the user's to repair, so it must never be overwritten.
 function readSettings(settingsPath) {
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    return isPlainObject(parsed) ? parsed : {};
+    raw = fs.readFileSync(settingsPath, 'utf8');
   } catch (error) {
-    if (error && (error.code === 'ENOENT' || error instanceof SyntaxError)) return {};
+    if (error.code === 'ENOENT') return {};
     throw error;
   }
+  if (!raw.trim()) return {};
+
+  let reason = 'it is not a JSON object';
+  try {
+    const parsed = JSON.parse(raw);
+    if (isPlainObject(parsed)) return parsed;
+  } catch (error) {
+    reason = error.message;
+  }
+  console.error(`Error: could not read ${settingsPath}: ${reason}`);
+  console.error('The file was not changed. Fix it, then run the installer again.');
+  process.exit(1);
 }
 
 function writeSettings(settingsPath, settings) {

@@ -29,6 +29,12 @@ acquire_lock() {
   # Create lock file if it doesn't exist
   touch "$LOCK_FILE"
 
+  # A killed hook never runs its EXIT trap. Starting the server takes seconds,
+  # so a lock that is minutes old has no owner.
+  if [ -n "$(find "${LOCK_FILE}.d" -prune -mmin +1 2>/dev/null)" ]; then
+    rmdir "${LOCK_FILE}.d" 2>/dev/null
+  fi
+
   # Try to acquire lock
   while [ $waited -lt $timeout ]; do
     # Use mkdir as atomic lock (portable across Linux/macOS)
