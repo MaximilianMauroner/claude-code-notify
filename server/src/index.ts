@@ -7,6 +7,9 @@ const HOST = '127.0.0.1';
 const PORT = 3099;
 const PID_FILE = '/tmp/claude-notify-server.pid';
 const IDLE_SHUTDOWN_MS = 5 * 60 * 1000;
+// Long enough for the extension's reconnect alarm, short enough to stay relevant.
+const UNDELIVERED_TTL_MS = 90 * 1000;
+const MAX_UNDELIVERED = 20;
 
 interface Notification {
   type: string;
@@ -47,6 +50,8 @@ interface PongMessage {
 
 // Store connected WebSocket clients
 const clients = new Set<WebSocket>();
+// Alerts that arrived while no browser was connected
+let undelivered: { message: string; receivedAt: number }[] = [];
 let idleShutdownTimer: NodeJS.Timeout | null = null;
 let isShuttingDown = false;
 
@@ -117,6 +122,11 @@ const httpServer = http.createServer(
               sentCount++;
             }
           });
+          if (sentCount === 0) {
+            undelivered = [...undelivered, { message, receivedAt: Date.now() }].slice(-MAX_UNDELIVERED);
+            clearIdleShutdown();
+            scheduleIdleShutdown();
+          }
 
           console.log(
             `[${new Date().toISOString()}] Notification broadcast: ${notification.type} -> ${sentCount} clients`
@@ -189,6 +199,12 @@ wss.on('connection', (ws: WebSocket, req: IncomingMessage): void => {
     timestamp: new Date().toISOString(),
   };
   ws.send(JSON.stringify(welcomeMessage));
+
+  const oldest = Date.now() - UNDELIVERED_TTL_MS;
+  for (const { message, receivedAt } of undelivered) {
+    if (receivedAt >= oldest) ws.send(message);
+  }
+  undelivered = [];
 
   // Handle ping/pong for keepalive
   ws.on('message', (data: Buffer): void => {

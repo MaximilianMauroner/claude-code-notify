@@ -196,7 +196,7 @@ The server listens on `127.0.0.1` only. It accepts WebSocket connections from br
 
 ### POST /notify
 
-Send a notification to connected browser extensions.
+Send a notification to connected browser extensions. With no extension connected, the server keeps up to 20 alerts for 90 seconds and delivers them to the next one that connects.
 
 **Request:**
 `type` is the notification kind. Documented kinds are listed above. Any other non-empty `type` is delivered as a generic notification.

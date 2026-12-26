@@ -124,6 +124,52 @@ test('delivers a hook alert to the Chrome and Firefox extension', async () => {
   }
 });
 
+test('an alert posted while no browser is connected is delivered once on connect', async () => {
+  const waiting = JSON.stringify({ type: 'stop', message: 'while away' });
+  const connected = async () => JSON.parse((await request({ path: '/health' })).text).connectedClients;
+  while ((await connected()) > 0) await new Promise((resolve) => setTimeout(resolve, 10));
+  const posted = await request({ method: 'POST', path: '/notify', headers: json }, waiting);
+  assert.equal(JSON.parse(posted.text).clientsNotified, 0);
+
+  const connectAndCollect = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, { origin: 'chrome-extension://abc' });
+    const messages = [];
+    socket.on('message', (data) => messages.push(JSON.parse(data)));
+    await new Promise((resolve) => socket.on('open', resolve));
+    socket.send(JSON.stringify({ type: 'ping' }));
+    while (messages.at(-1)?.type !== 'pong') await new Promise((resolve) => setTimeout(resolve, 10));
+    const closed = new Promise((resolve) => socket.on('close', resolve));
+    socket.close();
+    await closed;
+    return messages.filter((message) => message.type === 'stop').map((message) => message.message);
+  };
+  assert.deepEqual(await connectAndCollect(), ['while away']);
+  assert.deepEqual(await connectAndCollect(), []);
+});
+
+test('an alert that arrives just before the idle shutdown keeps the server up', async () => {
+  const idleDir = path.join(dir, 'idle');
+  const idlePort = await sparePort();
+  fs.mkdirSync(idleDir);
+  const source = fs
+    .readFileSync(path.join(dir, 'index.mts'), 'utf8')
+    .replaceAll(String(port), String(idlePort))
+    .replaceAll(`${dir}/`, `${idleDir}/`)
+    .replace('5 * 60 * 1000', '1500');
+  fs.writeFileSync(path.join(idleDir, 'index.mts'), source);
+  const idle = spawn(process.execPath, [path.join(idleDir, 'index.mts')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    await new Promise((resolve) => idle.stdout.on('data', (chunk) => String(chunk).includes('HTTP endpoint') && resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const posted = await request({ port: idlePort, method: 'POST', path: '/notify', headers: json }, alert);
+    assert.equal(posted.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal(idle.exitCode, null);
+  } finally {
+    idle.kill();
+  }
+});
+
 test('the installer replaces its own running server and nothing else', async () => {
   // install.sh with its own HOME, port and PID file, and no network access.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-notify-install-'));
