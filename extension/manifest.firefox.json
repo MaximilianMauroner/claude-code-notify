@@ -6,6 +6,7 @@
   "permissions": [
     "notifications",
     "storage",
+    "alarms",
     "http://localhost:3099/*",
     "ws://localhost:3099/*"
   ],

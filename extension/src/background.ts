@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS, presentationFor } from './types';
 const WS_URL = 'ws://localhost:3099';
 const RECONNECT_INITIAL_DELAY = 1000;
 const RECONNECT_MAX_DELAY = 30000;
+const RECONNECT_ALARM = 'reconnect';
 const KEEPALIVE_INTERVAL = 20000;
 const MAX_RECENT_NOTIFICATIONS = 10;
 const OFFSCREEN_DOCUMENT_PATH = 'offscreen.html';
@@ -133,9 +134,12 @@ function connect(): void {
   debugLog('Attempting to connect to', WS_URL);
 
   try {
-    ws = new WebSocket(WS_URL);
+    const socket = new WebSocket(WS_URL);
+    ws = socket;
 
-    ws.onopen = (): void => {
+    // Events from a socket that Reconnect has replaced must not change state.
+    socket.onopen = (): void => {
+      if (ws !== socket) return;
       debugLog('Connected to server');
       isConnected = true;
       reconnectDelay = RECONNECT_INITIAL_DELAY;
@@ -144,7 +148,8 @@ function connect(): void {
       saveState();
     };
 
-    ws.onmessage = async (event: MessageEvent): Promise<void> => {
+    socket.onmessage = async (event: MessageEvent): Promise<void> => {
+      if (ws !== socket) return;
       try {
         const data = JSON.parse(event.data as string) as IncomingNotification;
         debugLog('Received message:', data.type);
@@ -170,7 +175,8 @@ function connect(): void {
       }
     };
 
-    ws.onclose = (): void => {
+    socket.onclose = (): void => {
+      if (ws !== socket) return;
       debugLog('Disconnected from server');
       isConnected = false;
       updateBadge('disconnected');
@@ -179,7 +185,8 @@ function connect(): void {
       scheduleReconnect();
     };
 
-    ws.onerror = (error: Event): void => {
+    socket.onerror = (error: Event): void => {
+      if (ws !== socket) return;
       debugError('WebSocket error:', error);
       isConnected = false;
       updateBadge('error');
@@ -488,8 +495,14 @@ browser.storage.onChanged.addListener((changes) => {
 });
 
 // Initialize
-loadState().then(() => {
-  connect();
+const stateLoaded = loadState();
+stateLoaded.then(connect);
+
+// The browser suspends an idle background script and drops its timers, so only
+// an alarm can reconnect once the server is back.
+browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+browser.alarms.onAlarm.addListener(() => {
+  stateLoaded.then(connect);
 });
 
 // Handle Chrome service worker lifecycle
