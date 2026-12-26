@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { migrateSettings, removeNotifyHooks } from './claude-settings.mjs';
@@ -177,5 +177,29 @@ test('the settings CLI installs and removes hooks through a symlinked directory'
     assert.deepEqual(JSON.parse(fs.readFileSync(settings)), {});
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('install leaves a settings file it cannot parse untouched', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-notify-settings-'));
+  const settingsPath = path.join(dir, 'settings.json');
+  const cli = fileURLToPath(new URL('./claude-settings.mjs', import.meta.url));
+  const install = () => spawnSync(process.execPath, [cli, 'install', settingsPath], { encoding: 'utf8' });
+
+  try {
+    for (const broken of ['{ "permissions": { "allow": ["Bash(ls)"] }, }', '// note\n{}', '[]']) {
+      fs.writeFileSync(settingsPath, broken);
+      const result = install();
+      assert.equal(result.status, 1, broken);
+      assert.ok(result.stderr.includes(settingsPath), broken);
+      assert.equal(fs.readFileSync(settingsPath, 'utf8'), broken);
+    }
+
+    // An empty file has nothing to lose.
+    fs.writeFileSync(settingsPath, '\n');
+    assert.equal(install().status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(settingsPath, 'utf8')).hooks.Stop.length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
