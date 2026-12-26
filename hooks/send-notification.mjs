@@ -11,7 +11,7 @@ import { activePermissions, notePermissionSent, planNotification } from './notif
 
 const SEEN_PATH = '/tmp/claude-notify-permission-seen.json';
 const LOCK_PATH = `${SEEN_PATH}.lock`;
-const NOTIFY_URL = 'http://localhost:3099/notify';
+const NOTIFY_URL = 'http://127.0.0.1:3099/notify';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

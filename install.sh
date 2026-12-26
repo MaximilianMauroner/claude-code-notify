@@ -5,6 +5,7 @@ set -e
 # Usage: curl -fsSL https://raw.githubusercontent.com/MaximilianMauroner/claude-code-notify/main/install.sh | bash
 
 INSTALL_DIR="$HOME/.claude/claude-code-notify"
+PID_FILE="/tmp/claude-notify-server.pid"
 REPO_URL="https://github.com/MaximilianMauroner/claude-code-notify.git"
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 
@@ -66,6 +67,46 @@ install_dependencies() {
   echo "  - Server built"
 }
 
+# The PID file can outlive the server and its PID can be reused, so also check
+# that the process runs from this installation.
+is_our_server() {
+  case "$1" in '' | *[!0-9]*) return 1 ;; esac
+
+  # Exactly "<node> dist/index.js". The node path itself may contain spaces.
+  local command node
+  command=$(ps -ww -p "$1" -o command= 2>/dev/null)
+  node=${command% dist/index.js}
+  [ "$node" != "$command" ] || return 1
+  case "$node" in
+    node | nodejs) ;;
+    */node | */nodejs) [ -x "$node" ] || return 1 ;;
+    *) return 1 ;;
+  esac
+
+  local cwd
+  cwd=$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+  [ "$cwd" = "$(cd "$INSTALL_DIR/server" && pwd -P)" ]
+}
+
+# An update must replace a server that is still running the previous version.
+stop_running_server() {
+  local pid
+  pid=$(cat "$PID_FILE" 2>/dev/null || true)
+  if is_our_server "$pid"; then
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 20); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+  fi
+
+  if curl -s --max-time 2 "http://127.0.0.1:3099/health" > /dev/null 2>&1; then
+    echo "Error: an older notification server is still running on port 3099." >&2
+    echo "Stop it (find it with: lsof -i :3099), then run this installer again." >&2
+    exit 1
+  fi
+}
+
 # Step 3: Make scripts executable and start server
 make_scripts_executable() {
   echo "[3/4] Setting up scripts..."
@@ -76,6 +117,7 @@ make_scripts_executable() {
   echo "  - Recorded node at $(cat "$INSTALL_DIR/hooks/node-path")"
 
   # Start the server in the background
+  stop_running_server
   echo "  - Starting notification server..."
   "$INSTALL_DIR/hooks/ensure-server.sh"
   echo "  - Server started (will auto-restart when needed)"

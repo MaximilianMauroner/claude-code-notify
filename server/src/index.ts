@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+const HOST = '127.0.0.1';
 const PORT = 3099;
 const PID_FILE = '/tmp/claude-notify-server.pid';
 const IDLE_SHUTDOWN_MS = 5 * 60 * 1000;
@@ -63,17 +64,25 @@ function asNotification(value: unknown): Notification | null {
   return notification;
 }
 
+// A web page that points its own domain at 127.0.0.1 still sends that domain
+// as Host, so only the loopback names are accepted.
+function isLocalHost(req: IncomingMessage): boolean {
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host ?? '');
+}
+
+// Browsers set Origin on every WebSocket and pages cannot change it.
+function isExtensionOrigin(origin: string | undefined): boolean {
+  return /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(origin ?? '');
+}
+
 // Create HTTP server for receiving notifications from Claude Code hooks
 const httpServer = http.createServer(
   (req: IncomingMessage, res: ServerResponse): void => {
-    // Enable CORS
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
+    // The hook sends no Origin. Anything that does is a browser page.
+    if (!isLocalHost(req) || req.headers.origin !== undefined) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      const errorResponse: ErrorResponse = { error: 'Forbidden' };
+      res.end(JSON.stringify(errorResponse));
       return;
     }
 
@@ -141,7 +150,10 @@ const httpServer = http.createServer(
 );
 
 // Create WebSocket server attached to HTTP server
-const wss = new WebSocketServer({ server: httpServer });
+const wss = new WebSocketServer({
+  server: httpServer,
+  verifyClient: ({ req }, done) => done(isLocalHost(req) && isExtensionOrigin(req.headers.origin), 403),
+});
 
 function clearIdleShutdown(): void {
   if (idleShutdownTimer) {
@@ -209,7 +221,7 @@ wss.on('connection', (ws: WebSocket, req: IncomingMessage): void => {
 });
 
 // Start server
-httpServer.listen(PORT, (): void => {
+httpServer.listen(PORT, HOST, (): void => {
   // Write PID file for process management
   fs.writeFileSync(PID_FILE, process.pid.toString());
 

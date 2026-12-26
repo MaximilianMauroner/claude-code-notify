@@ -5,7 +5,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="$(dirname "$SCRIPT_DIR")/server"
-HEALTH_URL="http://localhost:3099/health"
+HEALTH_URL="http://127.0.0.1:3099/health"
 LOCK_FILE="/tmp/claude-notify-server.lock"
 PID_FILE="/tmp/claude-notify-server.pid"
 MAX_WAIT=5  # Maximum seconds to wait for server startup

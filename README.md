@@ -192,6 +192,8 @@ Click the extension icon to access settings:
 
 ## API Reference
 
+The server listens on `127.0.0.1` only. It accepts WebSocket connections from browser extensions, and refuses HTTP requests that come from a web page. Re-run the installer to update; it restarts a running server.
+
 ### POST /notify
 
 Send a notification to connected browser extensions.
